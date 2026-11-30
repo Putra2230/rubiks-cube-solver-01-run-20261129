@@ -16,6 +16,17 @@
 // prunes harder and costs less than a second full search) — and the shorter of
 // the two is kept. The two searches explore different trees, so their minimum
 // is usually shorter than either alone.
+// v3: the phase-1 search goes one level deeper (MAX_D1 12 -> 13) with a doubled
+// node budget (10M -> 20M per solve). v2's notes showed MAX_D1, not the budget,
+// was the binding constraint — and the 10M budget alone starves the deeper
+// search, so both had to move together. Measured: practice 692,912 -> 696,556,
+// tune-D 699,003 -> 704,534, verify-E 691,974 -> 696,734, verify-F 725,514 ->
+// 731,046; never worse than v2 on any of the 40 cubes. Runtime roughly doubles
+// (about 26-30 s for 10 cubes locally vs 12-15 s), still inside the 60 s wall.
+// A multi-axis attempt (colour renaming + retargeted search) was built and
+// discarded in this round: it genuinely solved the renamed cubes but neither
+// the moves as found nor the mapped-back moves ever solved the original cube,
+// and it scored exactly v2 on practice at 3.3x the runtime.
 //
 // Cube model: facelet string in Kociemba order (faces U, R, F, D, L, B, nine facelets
 // each, row-major as seen from outside). Corners URF UFL ULB UBR DFR DLF DBL DRB,
@@ -383,8 +394,10 @@ function buildPruningTables() {
 
 // ---------- two-phase search ----------
 // Fixed node budget per cube (never the wall clock) so two runs are byte-identical.
-const NODE_BUDGET = 10000000;
-const MAX_D1 = 12;      // deepest phase 1 ever searched
+const NODE_BUDGET = 20000000; // nodes per solveCube call (raised for the deeper phase 1;
+                        // the 10M budget starves the d1=13 search and loses the whole gain)
+const MAX_D1 = 13;      // deepest phase 1 ever searched (v3: 12 -> 13; v2's notes
+                        // show MAX_D1, not the node budget, was the binding constraint)
 const STOP_FLOOR = 16;  // stop improving a cube once a solution this short is found
 const MAX_TOTAL = 22;   // first solution is accepted up to this length
 

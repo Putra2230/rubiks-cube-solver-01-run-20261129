@@ -26,8 +26,13 @@ published description of the algorithm (no existing solver's source was used):
   inverse search only looks for a strictly shorter solution than the forwards
   one, so it prunes harder); the shorter of the two is kept. The two searches
   explore different trees, so their minimum is usually shorter than either
-  alone. Both searches share one fixed node budget each (10,000,000 nodes),
-  never the wall clock, so two runs write byte-identical outputs.
+  alone.
+- **Deeper phase 1 (v3)** — the phase-1 search goes one level deeper
+  (MAX_D1 12 → 13) with a doubled node budget (10,000,000 → 20,000,000 nodes
+  per solve). v2's notes showed MAX_D1, not the budget, was the binding
+  constraint — and the 10M budget alone starves the deeper search, so both had
+  to move together. Both searches share one fixed node budget each, never the
+  wall clock, so two runs write byte-identical outputs.
 
 Pruning tables are built at runtime by breadth-first search from the solved
 state (twist+flip, slice+flip, slice+twist, corner-perm+slice-perm,
@@ -37,19 +42,21 @@ single ~20 KB source file — far under the 1 MiB cap.
 
 ## Results (practice set, kit scorer)
 
-| | this solver (v2) | house baseline (two-phase 1.0.0) |
-| --- | --- | --- |
-| Score | **692,912** | 564,967 |
-| Mean solution length | 18.9 moves | 21.8 moves |
-| Time for 10 cubes | ~11 s | ~3 s |
+| | this solver (v3) | v2 | house baseline (two-phase 1.0.0) |
+| --- | --- | --- | --- |
+| Score | **696,556** | 692,912 | 564,967 |
+| Mean solution length | 18.8 moves | 18.9 moves | 21.8 moves |
+| Time for 10 cubes | ~27 s | ~12 s | ~3 s |
 
 On three further freshly drawn sets (same generator, same distribution as the
-scored set): **747,120**, **674,007** and **689,666**, against the baseline's
-~651k / 662k / 679k on the same sets. The v2 solver's answer was shorter than
-or equal to the v1 solver's on every one of the 40 cubes tested, and two runs
+scored set — never used for tuning): **704,534**, **696,734** and **731,046**,
+against v2's 699,003 / 691,974 / 725,514 on the same sets (mean 710,771 vs
+705,497). The v3 solver's answer was shorter than or equal to the v2 solver's
+on every one of the 40 cubes tested (one cube shorter per set), and two runs
 are byte-identical. Every instance is answered in the stated format
 (`solution.txt`, moves separated by spaces, half-turn metric); every solution
-is verified against the cube before it is written.
+is verified against the cube before it is written. Runtime roughly doubles
+versus v2 but stays inside the 60 s wall (about 26–30 s for 10 cubes locally).
 
 ## Running it
 
