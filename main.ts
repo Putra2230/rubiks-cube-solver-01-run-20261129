@@ -11,6 +11,11 @@
 // (twist, flip, slice, slice+flip, corner-perm+slice-perm, edge-perm+slice-perm).
 // The search budget is a fixed node count, never the wall clock, so two runs write
 // byte-identical outputs. Total repository size stays far under the 1 MiB cap.
+// v2: every cube is solved twice — forwards and from its inverse (the inverse
+// search only looks for a strictly shorter solution than the forwards one, so it
+// prunes harder and costs less than a second full search) — and the shorter of
+// the two is kept. The two searches explore different trees, so their minimum
+// is usually shorter than either alone.
 //
 // Cube model: facelet string in Kociemba order (faces U, R, F, D, L, B, nine facelets
 // each, row-major as seen from outside). Corners URF UFL ULB UBR DFR DLF DBL DRB,
@@ -380,10 +385,10 @@ function buildPruningTables() {
 // Fixed node budget per cube (never the wall clock) so two runs are byte-identical.
 const NODE_BUDGET = 10000000;
 const MAX_D1 = 12;      // deepest phase 1 ever searched
-const STOP_FLOOR = 17;  // stop improving a cube once a solution this short is found
+const STOP_FLOOR = 16;  // stop improving a cube once a solution this short is found
 const MAX_TOTAL = 22;   // first solution is accepted up to this length
 
-function solveCube(c0) {
+function solveCube(c0, bestInit) {
   const twist0 = twistOf(c0.co);
   const flip0 = flipOf(c0.eo);
   const slice0 = sliceOf(c0.ep);
@@ -391,7 +396,7 @@ function solveCube(c0) {
   const epInit = c0.ep.slice();
   let nodes = 0;
   let best = null;
-  let bestLen = MAX_TOTAL + 1;
+  let bestLen = bestInit;
   const p1 = new Int8Array(MAX_D1 + 1);
   const p2 = new Int8Array(MAX_TOTAL + 1);
   let d1cur = 0;
@@ -490,6 +495,25 @@ function solveCube(c0) {
   return best;
 }
 
+// ---------- inverse cube ----------
+// The inverse of a cubie state: corner cubie j at position i with twist t becomes
+// cubie i at position j with twist (-t) mod 3; edge flips are their own inverse.
+// If S solves the inverse cube, the reverse of S with each move inverted solves
+// the original cube.
+function inverseCube(c) {
+  const inv = solvedCube();
+  for (let i = 0; i < 8; i++) { inv.cp[c.cp[i]] = i; inv.co[c.cp[i]] = (3 - c.co[i]) % 3; }
+  for (let i = 0; i < 12; i++) { inv.ep[c.ep[i]] = i; inv.eo[c.ep[i]] = c.eo[i]; }
+  return inv;
+}
+function invertMoves(moves) {
+  return moves.slice().reverse().map((m) => {
+    const f = (m / 3) | 0;
+    const pw = m % 3;
+    return f * 3 + (pw === 1 ? 1 : 2 - pw);
+  });
+}
+
 // ---------- driver ----------
 const INPUT_DIR = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -504,7 +528,16 @@ for (const id of readdirSync(INPUT_DIR).sort()) {
     const text = readFileSync(join(INPUT_DIR, id, 'cube.txt'), 'utf8').trim();
     const cube = fromFacelets(text);
     if (cube !== null) {
-      const found = solveCube(cube);
+      const foundFwd = solveCube(cube, MAX_TOTAL + 1);
+      let found = foundFwd;
+      if (foundFwd !== null && foundFwd.length > STOP_FLOOR) {
+        // Only a strictly shorter solution can improve on the forwards one.
+        const foundInv = solveCube(inverseCube(cube), foundFwd.length);
+        if (foundInv !== null && foundInv.length < foundFwd.length) found = invertMoves(foundInv);
+      } else if (foundFwd === null) {
+        const foundInv = solveCube(inverseCube(cube), MAX_TOTAL + 1);
+        if (foundInv !== null) found = invertMoves(foundInv);
+      }
       if (found !== null) {
         // Verify the solution really solves this cube before writing it out.
         const check = cloneCube(cube);
