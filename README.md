@@ -33,6 +33,15 @@ published description of the algorithm (no existing solver's source was used):
   constraint — and the 10M budget alone starves the deeper search, so both had
   to move together. Both searches share one fixed node budget each, never the
   wall clock, so two runs write byte-identical outputs.
+- **Second axis (v4)** — every cube is also solved under a second UD axis
+  (F/B as the new U/D) via the axis-change map T: rotate the whole cube 180°
+  about the (0,1,1) axis, then relabel the colours so the centres come back.
+  T fixes the solved cube, is an involution, and conjugates every move, so a
+  solution of T(C) maps back to a solution of C by sending each move's face
+  through the face map. The four searches (axis-0 forwards/inverse, axis-1
+  forwards/inverse) are independent trees, so their minimum is usually shorter
+  than axis-0 alone. The total node budget per cube stays at v3's 40M cap by
+  splitting it: 10M per search instead of 20M.
 
 Pruning tables are built at runtime by breadth-first search from the solved
 state (twist+flip, slice+flip, slice+twist, corner-perm+slice-perm,
@@ -42,21 +51,22 @@ single ~20 KB source file — far under the 1 MiB cap.
 
 ## Results (practice set, kit scorer)
 
-| | this solver (v3) | v2 | house baseline (two-phase 1.0.0) |
-| --- | --- | --- | --- |
-| Score | **696,556** | 692,912 | 564,967 |
-| Mean solution length | 18.8 moves | 18.9 moves | 21.8 moves |
-| Time for 10 cubes | ~27 s | ~12 s | ~3 s |
+| | this solver (v4) | v3 | v2 | house baseline (two-phase 1.0.0) |
+| --- | --- | --- | --- | --- |
+| Score | **707,046** | 696,556 | 692,912 | 564,967 |
+| Mean solution length | 18.7 moves | 18.8 moves | 18.9 moves | 21.8 moves |
+| Time for 10 cubes | ~32 s | ~27 s | ~12 s | ~3 s |
 
-On three further freshly drawn sets (same generator, same distribution as the
-scored set — never used for tuning): **704,534**, **696,734** and **731,046**,
-against v2's 699,003 / 691,974 / 725,514 on the same sets (mean 710,771 vs
-705,497). The v3 solver's answer was shorter than or equal to the v2 solver's
-on every one of the 40 cubes tested (one cube shorter per set), and two runs
-are byte-identical. Every instance is answered in the stated format
-(`solution.txt`, moves separated by spaces, half-turn metric); every solution
-is verified against the cube before it is written. Runtime roughly doubles
-versus v2 but stays inside the 60 s wall (about 26–30 s for 10 cubes locally).
+On five further freshly drawn sets (same generator, same distribution as the
+scored set — never used for tuning): **717,491**, **718,980**, **763,571**,
+**769,167** and **722,059**, against v3's 704,534 / 696,734 / 731,046 / 752,814
+/ 674,007 on the same sets (fresh-set mean 738,254 vs 710,771, +3.7%). The v4
+solver beats v3 on all six sets tested (17 of 60 cubes improve, only 1 regresses
+by one move), and two runs are byte-identical. Every instance is answered in the
+stated format (`solution.txt`, moves separated by spaces, half-turn metric);
+every solution is verified against the cube before it is written. Runtime stays
+inside the 60 s wall and is lower than v3 on the slowest sets (verify-F 48.2 s
+→ 32.8 s, verify-G 54.2 s → 30.8 s locally).
 
 ## Running it
 

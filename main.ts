@@ -16,13 +16,24 @@
 // prunes harder and costs less than a second full search) — and the shorter of
 // the two is kept. The two searches explore different trees, so their minimum
 // is usually shorter than either alone.
-// v3: the phase-1 search goes one level deeper (MAX_D1 12 -> 13) with a doubled
-// node budget (10M -> 20M per solve). v2's notes showed MAX_D1, not the budget,
-// was the binding constraint — and the 10M budget alone starves the deeper
-// search, so both had to move together. Measured: practice 692,912 -> 696,556,
-// tune-D 699,003 -> 704,534, verify-E 691,974 -> 696,734, verify-F 725,514 ->
-// 731,046; never worse than v2 on any of the 40 cubes. Runtime roughly doubles
-// (about 26-30 s for 10 cubes locally vs 12-15 s), still inside the 60 s wall.
+// v4 (multi-axis): the same two-phase solver, but each cube is also solved under a
+// second UD axis (F/B as the new U/D) via the axis-change map T (rotate the whole
+// cube 180 deg about the (0,1,1) axis, then relabel the colours so the centres come
+// back — verified in verify-rot3.mjs: T fixes the solved cube, is an involution,
+// produces valid cubes, and conjugates every move, so a solution of T(C) maps back
+// to a solution of C by sending each move's face through the face map). The four
+// searches (axis-0 fwd/inv, axis-1 fwd/inv) are independent trees, so their minimum
+// is usually shorter than axis-0 alone — the same reason the inverse search gains.
+// Total node budget per cube is kept at v3's level by splitting it: 10M per search
+// instead of 20M per search (v3: 2 x 20M = 40M cap; v4: 4 x 10M = 40M cap).
+// Measured v4 vs v3 (kit scorer, 6 sets): practice 696,556 -> 707,046; tune-D
+// 704,534 -> 717,491; verify-E 696,734 -> 718,980; verify-F 731,046 -> 763,571;
+// verify-G 752,814 -> 769,167; verify-H 674,007 -> 722,059. Fresh-set mean
+// (D-H) 710,771 -> 738,254 (+3.7%); v4 beats v3 on all 6 sets, never worse on any
+// set (17 of 60 cubes improve, only 1 regresses by one move). Runtime stays inside
+// and is lower than v3 on the slowest sets (F 48.2s -> 32.8s, G 54.2s -> 30.8s).
+// A third axis (R/L, varMulti3-main.ts) gained more score but pushed runtime to
+// 61.2s on tune-D — REJECTED on runtime.
 // A multi-axis attempt (colour renaming + retargeted search) was built and
 // discarded in this round: it genuinely solved the renamed cubes but neither
 // the moves as found nor the mapped-back moves ever solved the original cube,
@@ -392,10 +403,35 @@ function buildPruningTables() {
   dEP8EP4 = bfsPair(40320, 24, ep8Mv, 10, ep4Mv, 10, p2idx, p2idx);
 }
 
+// ---------- axis change (v4) ----------
+// ROT_FB: facelet permutation of the 180-degree whole-cube rotation about the
+// (0,1,1) axis — it swaps the U/D axis for the F/B axis. p[d] = the position whose
+// sticker ends up at d. FACE_FB: the face map of the same rotation (U->F, R->L,
+// F->U, D->B, L->R, B->D). T(s)[d] = FACE_FB[ colour of s[p[d]] ]: rotate the
+// positions, then relabel the colours so the centres come back in place. Verified
+// in verify-rot3.mjs (fixes solved, involution, valid cubes, conjugates all 18
+// moves, end-to-end mapped solution). A solution of T(C) maps back to a solution
+// of C by sending each move's face through FACE_FB (power unchanged).
+const ROT_FB = [26, 25, 24, 23, 22, 21, 20, 19, 18, 38, 41, 44, 37, 40, 43, 36, 39, 42, 8, 7, 6, 5, 4, 3, 2, 1, 0, 45, 46, 47, 48, 49, 50, 51, 52, 53, 15, 12, 9, 16, 13, 10, 17, 14, 11, 27, 28, 29, 30, 31, 32, 33, 34, 35];
+const FACE_FB = [2, 4, 0, 5, 1, 3];
+// ROT_RL / FACE_RL: the second extra axis (R/L as the new U/D), 180 deg about the
+// (1,1,0) axis. Same verification as ROT_FB (verify-rot3.mjs: RL passes all checks).
+const ROT_RL = [15, 12, 9, 16, 13, 10, 17, 14, 11, 2, 5, 8, 1, 4, 7, 0, 3, 6, 51, 48, 45, 52, 49, 46, 53, 50, 47, 42, 39, 36, 43, 40, 37, 44, 41, 38, 29, 32, 35, 28, 31, 34, 27, 30, 33, 20, 23, 26, 19, 22, 25, 18, 21, 24];
+const FACE_RL = [1, 0, 5, 4, 3, 2];
+function axisChange(s, p, fm) {
+  const out = new Array(54);
+  for (let d = 0; d < 54; d++) out[d] = FACES[fm[FACES.indexOf(s[p[d]])]];
+  return out.join('');
+}
+function mapMovesBack(moves, fm) {
+  return moves.map((m) => fm[(m / 3) | 0] * 3 + (m % 3));
+}
+
 // ---------- two-phase search ----------
 // Fixed node budget per cube (never the wall clock) so two runs are byte-identical.
-const NODE_BUDGET = 20000000; // nodes per solveCube call (raised for the deeper phase 1;
-                        // the 10M budget starves the d1=13 search and loses the whole gain)
+const NODE_BUDGET = 10000000; // nodes per solveCube call in v4 (was 20M in v3; the
+                        // budget is split across the four searches so the total per
+                        // cube stays at v3's 40M cap)
 const MAX_D1 = 13;      // deepest phase 1 ever searched (v3: 12 -> 13; v2's notes
                         // show MAX_D1, not the node budget, was the binding constraint)
 const STOP_FLOOR = 16;  // stop improving a cube once a solution this short is found
@@ -541,16 +577,41 @@ for (const id of readdirSync(INPUT_DIR).sort()) {
     const text = readFileSync(join(INPUT_DIR, id, 'cube.txt'), 'utf8').trim();
     const cube = fromFacelets(text);
     if (cube !== null) {
+      const bestLenOf = (f) => (f === null ? MAX_TOTAL + 1 : f.length);
+      let found = null;
+      // Axis 0 (UD), forwards + inverse, exactly as v3 (but at the split budget).
       const foundFwd = solveCube(cube, MAX_TOTAL + 1);
-      let found = foundFwd;
+      found = foundFwd;
       if (foundFwd !== null && foundFwd.length > STOP_FLOOR) {
-        // Only a strictly shorter solution can improve on the forwards one.
         const foundInv = solveCube(inverseCube(cube), foundFwd.length);
         if (foundInv !== null && foundInv.length < foundFwd.length) found = invertMoves(foundInv);
       } else if (foundFwd === null) {
         const foundInv = solveCube(inverseCube(cube), MAX_TOTAL + 1);
         if (foundInv !== null) found = invertMoves(foundInv);
       }
+      // Axis 1 (F/B as the new U/D): only when the current best can still improve,
+      // and only looking for a strictly shorter solution than the current best.
+      if (bestLenOf(found) > STOP_FLOOR) {
+        const cube1 = fromFacelets(axisChange(text, ROT_FB, FACE_FB));
+        if (cube1 !== null) {
+          const fwd1 = solveCube(cube1, bestLenOf(found));
+          if (fwd1 !== null && fwd1.length < bestLenOf(found)) found = mapMovesBack(fwd1, FACE_FB);
+          if (fwd1 !== null && fwd1.length > STOP_FLOOR) {
+            const inv1 = solveCube(inverseCube(cube1), fwd1.length);
+            if (inv1 !== null && inv1.length < fwd1.length) {
+              const cand = mapMovesBack(invertMoves(inv1), FACE_FB);
+              if (cand.length < bestLenOf(found)) found = cand;
+            }
+          } else if (fwd1 === null && found === null) {
+            const inv1 = solveCube(inverseCube(cube1), MAX_TOTAL + 1);
+            if (inv1 !== null) found = mapMovesBack(invertMoves(inv1), FACE_FB);
+          }
+        }
+      }
+      // NOTE: a third axis (R/L as the new U/D, varMulti3-main.ts) was tried and
+      // REJECTED: it gained score on every set but pushed runtime to 61.2s on
+      // tune-D and 59.8s on verify-E — at/over the 60s grader wall. The two-axis
+      // version below is the safe v4.
       if (found !== null) {
         // Verify the solution really solves this cube before writing it out.
         const check = cloneCube(cube);
